@@ -63,8 +63,8 @@ OS_BRICK_LOCK_PATH=${OS_BRICK_LOCK_PATH:=$DATA_DIR/os_brick}
 
 CINDER_CONF_DIR=/etc/cinder
 CINDER_CONF=$CINDER_CONF_DIR/cinder.conf
-CINDER_UWSGI=cinder.wsgi.api:application
-CINDER_UWSGI_CONF=$CINDER_CONF_DIR/cinder-api-uwsgi.ini
+CINDER_WSGI=cinder.wsgi.api:application
+CINDER_GUNICORN_CONF=$CINDER_CONF_DIR/cinder-api-gunicorn.py
 CINDER_API_PASTE_INI=$CINDER_CONF_DIR/api-paste.ini
 
 # Public facing bits
@@ -287,7 +287,7 @@ function cleanup_cinder {
     fi
 
     stop_process "c-api"
-    remove_uwsgi_config "$CINDER_UWSGI_CONF" "cinder-wsgi"
+    remove_gunicorn_config "$CINDER_GUNICORN_CONF" "cinder-wsgi"
 }
 
 # configure_cinder() - Set config files, create data dirs, etc
@@ -396,7 +396,7 @@ function configure_cinder {
     setup_logging $CINDER_CONF
 
     if is_service_enabled c-api; then
-        write_uwsgi_config "$CINDER_UWSGI_CONF" "$CINDER_UWSGI" "/volume" "" "cinder-api"
+        write_gunicorn_config "$CINDER_GUNICORN_CONF" "$CINDER_WSGI" "/volume" "" "cinder-api"
     fi
 
     if [[ -r $CINDER_PLUGINS/$CINDER_DRIVER ]]; then
@@ -621,7 +621,7 @@ function start_cinder {
     fi
 
     if [[ "$ENABLED_SERVICES" =~ "c-api" ]]; then
-        run_process "c-api" "$(which uwsgi) --procname-prefix cinder-api --ini $CINDER_UWSGI_CONF"
+        run_process "c-api" "$(which gunicorn) --config $CINDER_GUNICORN_CONF $CINDER_WSGI"
         cinder_url=$service_protocol://$SERVICE_HOST/volume/v3
     fi
 

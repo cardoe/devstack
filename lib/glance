@@ -126,8 +126,8 @@ GLANCE_SERVICE_PORT=${GLANCE_SERVICE_PORT:-9292}
 GLANCE_SERVICE_PORT_INT=${GLANCE_SERVICE_PORT_INT:-19292}
 GLANCE_HOSTPORT=${GLANCE_HOSTPORT:-$GLANCE_SERVICE_HOST:$GLANCE_SERVICE_PORT}
 GLANCE_SERVICE_PROTOCOL=${GLANCE_SERVICE_PROTOCOL:-$SERVICE_PROTOCOL}
-GLANCE_UWSGI=glance.wsgi.api:application
-GLANCE_UWSGI_CONF=$GLANCE_CONF_DIR/glance-uwsgi.ini
+GLANCE_WSGI=glance.wsgi.api:application
+GLANCE_GUNICORN_CONF=$GLANCE_CONF_DIR/glance-gunicorn.py
 
 # Glance default limit for Devstack
 GLANCE_LIMIT_IMAGE_SIZE_TOTAL=${GLANCE_LIMIT_IMAGE_SIZE_TOTAL:-2000}
@@ -163,7 +163,7 @@ function cleanup_glance {
         # Cleanup reserved stores directories
         sudo rm -rf $GLANCE_STAGING_DIR $GLANCE_TASKS_DIR
     fi
-    remove_uwsgi_config "$GLANCE_UWSGI_CONF" "glance-wsgi-api"
+    remove_gunicorn_config "$GLANCE_GUNICORN_CONF" "glance-wsgi-api"
 }
 
 # Set multiple s3 store related config options
@@ -452,14 +452,14 @@ function configure_glance {
         iniset $GLANCE_CACHE_CONF DEFAULT cinder_endpoint_template "https://$CINDER_SERVICE_HOST:$CINDER_SERVICE_PORT/v3/%(project_id)s"
     fi
 
-    write_local_uwsgi_http_config "$GLANCE_UWSGI_CONF" "$GLANCE_UWSGI" "/image" "glance-api"
+    write_local_gunicorn_http_config "$GLANCE_GUNICORN_CONF" "$GLANCE_WSGI" "/image" "glance-api"
 
-    # Grab our uwsgi listen address and use that to fill out our
+    # Grab our gunicorn listen address and use that to fill out our
     # worker_self_reference_url config
-    iniset $GLANCE_API_CONF DEFAULT worker_self_reference_url $(awk '-F= ' '/^http-socket/ { print "http://"$2}' $GLANCE_UWSGI_CONF)
+    iniset $GLANCE_API_CONF DEFAULT worker_self_reference_url \
+        $(python3 -c "exec(open('$GLANCE_GUNICORN_CONF').read()); print('http://' + bind)")
 
-    # Configure the Python binary used for "import" plugins. If unset, these
-    # will attempt the uwsgi binary instead.
+    # Configure the Python binary used for "import" plugins.
     iniset $GLANCE_API_CONF wsgi python_interpreter $PYTHON
 
     if [[ "$GLANCE_ENFORCE_SCOPE" == True || "$ENFORCE_SCOPE" == True ]] ; then
@@ -583,11 +583,11 @@ function glance_remote_conf {
 # start_glance_remote_clone() - Clone the regular glance api worker
 function start_glance_remote_clone {
     local glance_remote_conf_dir glance_remote_port remote_data
-    local glance_remote_uwsgi venv
+    local glance_remote_gunicorn venv
 
     glance_remote_conf_dir="$(glance_remote_conf "")"
     glance_remote_port=$(get_random_port)
-    glance_remote_uwsgi="$(glance_remote_conf $GLANCE_UWSGI_CONF)"
+    glance_remote_gunicorn="$(glance_remote_conf $GLANCE_GUNICORN_CONF)"
 
     # Clone the existing ready-to-go glance-api setup
     sudo rm -Rf "$glance_remote_conf_dir"
@@ -608,15 +608,14 @@ function start_glance_remote_clone {
     iniset $(glance_remote_conf "$GLANCE_API_CONF") DEFAULT \
            image_cache_dir "${remote_data}/cache"
 
-    # Change our uwsgi to our new port
-    sed -ri "s/^(http-socket.*):[0-9]+/\1:$glance_remote_port/" \
-        "$glance_remote_uwsgi"
+    # Change our gunicorn config to our new port
+    sed -ri "s/^(bind = '.*):([0-9]+)'$/\1:$glance_remote_port'/" \
+        "$glance_remote_gunicorn"
 
     # Update the self-reference url with our new port
     iniset $(glance_remote_conf $GLANCE_API_CONF) DEFAULT \
            worker_self_reference_url \
-           $(awk '-F= ' '/^http-socket/ { print "http://"$2 }' \
-                    "$glance_remote_uwsgi")
+           $(python3 -c "exec(open('$glance_remote_gunicorn').read()); print('http://' + bind)")
 
     # We need to create the systemd service for the clone, but then
     # change it to include an Environment line to point the WSGI app
@@ -624,12 +623,10 @@ function start_glance_remote_clone {
     if [[ "$GLOBAL_VENV" == True ]]; then
         venv="--venv $DEVSTACK_VENV"
     fi
-    write_uwsgi_user_unit_file devstack@g-api-r.service "$(which uwsgi) \
-                               --procname-prefix \
-                               glance-api-remote \
-                               --ini $glance_remote_uwsgi \
-                               $venv" \
-                               "" "$STACK_USER"
+    write_user_unit_file devstack@g-api-r.service "$(which gunicorn) \
+                         --config $glance_remote_gunicorn \
+                         $GLANCE_WSGI" \
+                         "" "$STACK_USER"
     iniadd -sudo ${SYSTEMD_DIR}/devstack@g-api-r.service \
            "Service" "Environment" \
            "OS_GLANCE_CONFIG_DIR=$glance_remote_conf_dir"
@@ -640,15 +637,14 @@ function start_glance_remote_clone {
 
     get_or_create_service glance_remote image_remote "Alternate glance"
     get_or_create_endpoint image_remote $REGION_NAME \
-                $(awk '-F= ' '/^http-socket/ { print "http://"$2 }' \
-                    $glance_remote_uwsgi)
+                $(python3 -c "exec(open('$glance_remote_gunicorn').read()); print('http://' + bind)")
 }
 
 # start_glance() - Start running processes
 function start_glance {
     local service_protocol=$GLANCE_SERVICE_PROTOCOL
 
-    run_process g-api "$(which uwsgi) --procname-prefix glance-api --ini $GLANCE_UWSGI_CONF"
+    run_process g-api "$(which gunicorn) --config $GLANCE_GUNICORN_CONF $GLANCE_WSGI"
 
     if is_service_enabled g-api-r; then
         echo "Starting the g-api-r clone service..."

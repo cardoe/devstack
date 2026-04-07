@@ -893,8 +893,8 @@ echo_summary "Installing OpenStack project source"
 # Install additional libraries
 install_libs
 
-# Install uwsgi
-install_apache_uwsgi
+# Install gunicorn
+install_apache_gunicorn
 
 # Install client libraries
 install_keystoneauth

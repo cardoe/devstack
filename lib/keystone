@@ -48,8 +48,8 @@ fi
 
 KEYSTONE_CONF_DIR=${KEYSTONE_CONF_DIR:-/etc/keystone}
 KEYSTONE_CONF=$KEYSTONE_CONF_DIR/keystone.conf
-KEYSTONE_PUBLIC_UWSGI_CONF=$KEYSTONE_CONF_DIR/keystone-uwsgi-public.ini
-KEYSTONE_PUBLIC_UWSGI=keystone.wsgi.api:application
+KEYSTONE_PUBLIC_GUNICORN_CONF=$KEYSTONE_CONF_DIR/keystone-gunicorn-public.py
+KEYSTONE_PUBLIC_WSGI=keystone.wsgi.api:application
 
 # Select the Identity backend driver
 KEYSTONE_IDENTITY_BACKEND=${KEYSTONE_IDENTITY_BACKEND:-sql}
@@ -136,7 +136,7 @@ function is_keystone_enabled {
 # runs that a clean run would need to clean up
 function cleanup_keystone {
     stop_process "keystone"
-    remove_uwsgi_config "$KEYSTONE_PUBLIC_UWSGI_CONF" "keystone-wsgi-public"
+    remove_gunicorn_config "$KEYSTONE_PUBLIC_GUNICORN_CONF" "keystone-wsgi-public"
     sudo rm -f $(apache_site_config_for keystone-wsgi-public)
 }
 
@@ -230,7 +230,7 @@ function configure_keystone {
 
     iniset $KEYSTONE_CONF DEFAULT debug $ENABLE_DEBUG_LOG_LEVEL
 
-    write_uwsgi_config "$KEYSTONE_PUBLIC_UWSGI_CONF" "$KEYSTONE_PUBLIC_UWSGI" "/identity" "" "keystone-api"
+    write_gunicorn_config "$KEYSTONE_PUBLIC_GUNICORN_CONF" "$KEYSTONE_PUBLIC_WSGI" "/identity" "" "keystone-api"
 
     iniset $KEYSTONE_CONF DEFAULT max_token_size 16384
 
@@ -554,7 +554,7 @@ function start_keystone {
         auth_protocol="http"
     fi
 
-    run_process keystone "$(which uwsgi) --procname-prefix keystone --ini $KEYSTONE_PUBLIC_UWSGI_CONF" ""
+    run_process keystone "$(which gunicorn) --config $KEYSTONE_PUBLIC_GUNICORN_CONF $KEYSTONE_PUBLIC_WSGI" ""
 
     echo "Waiting for keystone to start..."
     # Check that the keystone service is running. Even if the tls tunnel

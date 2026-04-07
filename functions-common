@@ -1635,14 +1635,7 @@ function _run_under_systemd {
     if [[ -v SYSTEMD_ENV_VARS[$service] ]]; then
         env_vars="${SYSTEMD_ENV_VARS[$service]} $env_vars"
     fi
-    if [[ "$command" =~ "uwsgi" ]] ; then
-        if [[ "$GLOBAL_VENV" == "True" ]] ; then
-            cmd="$cmd --venv $DEVSTACK_VENV"
-        fi
-        write_uwsgi_user_unit_file $systemd_service "$cmd" "$group" "$user" "$env_vars"
-    else
-        write_user_unit_file $systemd_service "$cmd" "$group" "$user" "$env_vars"
-    fi
+    write_user_unit_file $systemd_service "$cmd" "$group" "$user" "$env_vars"
 
     $SYSTEMCTL enable $systemd_service
     $SYSTEMCTL start $systemd_service

@@ -79,8 +79,8 @@ NEUTRON_CONF_DIR=/etc/neutron
 NEUTRON_CONF=$NEUTRON_CONF_DIR/neutron.conf
 export NEUTRON_TEST_CONFIG_FILE=${NEUTRON_TEST_CONFIG_FILE:-"$NEUTRON_CONF_DIR/debug.ini"}
 
-NEUTRON_UWSGI=neutron.wsgi.api:application
-NEUTRON_UWSGI_CONF=$NEUTRON_CONF_DIR/neutron-api-uwsgi.ini
+NEUTRON_WSGI=neutron.wsgi.api:application
+NEUTRON_GUNICORN_CONF=$NEUTRON_CONF_DIR/neutron-api-gunicorn.py
 
 # If NEUTRON_ENFORCE_SCOPE == True, it will set "enforce_scope"
 # and "enforce_new_defaults" to True in the Neutron's config to enforce usage
@@ -438,7 +438,7 @@ function configure_neutron {
     # for state reports is more than adequate.
     iniset $NEUTRON_CONF DEFAULT rpc_state_report_workers 0
 
-    write_uwsgi_config "$NEUTRON_UWSGI_CONF" "$NEUTRON_UWSGI" "/networking" "" "neutron-api"
+    write_gunicorn_config "$NEUTRON_GUNICORN_CONF" "$NEUTRON_WSGI" "/networking" "" "neutron-api"
 }
 
 function configure_neutron_nova {
@@ -644,7 +644,7 @@ function start_neutron_service_and_check {
     enable_neutron_server_services
 
     # Start the Neutron service processes
-    run_process neutron-api "$(which uwsgi) --procname-prefix neutron-api --ini $NEUTRON_UWSGI_CONF"
+    run_process neutron-api "$(which gunicorn) --config $NEUTRON_GUNICORN_CONF $NEUTRON_WSGI"
     neutron_url=$Q_PROTOCOL://$Q_HOST/
 
     # Start RPC server if enabled (run_process checks is_service_enabled internally)
@@ -830,7 +830,7 @@ function cleanup_neutron {
     stop_process neutron-rpc-server
     stop_process neutron-periodic-workers
     _stop_ovn_maintenance
-    remove_uwsgi_config "$NEUTRON_UWSGI_CONF" "neutron-api"
+    remove_gunicorn_config "$NEUTRON_GUNICORN_CONF" "neutron-api"
     sudo rm -f $(apache_site_config_for neutron-api)
 
     if [[ -n "$OVS_PHYSICAL_BRIDGE" ]]; then
